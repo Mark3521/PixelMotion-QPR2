@@ -12,7 +12,7 @@ android {
         applicationId = "dev.pixelmotion.a10.recents"
         minSdk = 37
         targetSdk = 37
-        versionCode = 58
+        versionCode = providers.gradleProperty("versionCode").orElse("58").get().toInt()
         versionName = providers.gradleProperty("versionName").orElse("2.3.16-dev").get()
     }
 
