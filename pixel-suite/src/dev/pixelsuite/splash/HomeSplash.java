@@ -34,6 +34,54 @@ public final class HomeSplash {
 
     public static boolean nativeFrame(Object icon) { return installed && nativeIcon.get() == icon; }
 
+
+    /**
+     * Rasterize the exact ShapeDelegate currently selected by Pixel Launcher's
+     * ThemeManager. This avoids substituting Android's framework adaptive-icon mask.
+     */
+    private static byte[] currentLauncherShapeMask(Context context) throws Exception {
+        Class<?> themeManagerClass = context.getClassLoader().loadClass(
+                "com.android.launcher3.graphics.ThemeManager");
+        java.lang.reflect.Field singletonField = themeManagerClass.getField("INSTANCE");
+        Object singleton = singletonField.get(null);
+        Method getManager = null;
+        for (Method candidate : singleton.getClass().getMethods()) {
+            if ("get".equals(candidate.getName())
+                    && candidate.getParameterTypes().length == 1
+                    && candidate.getParameterTypes()[0].isAssignableFrom(context.getClass())) {
+                getManager = candidate;
+                break;
+            }
+        }
+        if (getManager == null) throw new NoSuchMethodException("ThemeManager singleton get(Context)");
+        Object manager = getManager.invoke(singleton, context);
+        Object shape = themeManagerClass.getMethod("getIconShape").invoke(manager);
+        android.graphics.Path path = new android.graphics.Path();
+        Method addToPath = shape.getClass().getMethod(
+                "addToPath", android.graphics.Path.class, float.class, float.class, float.class);
+        addToPath.invoke(shape, path, 0f, 0f, SplashPolicy.SIZE / 2f);
+
+        android.graphics.Bitmap bitmap = android.graphics.Bitmap.createBitmap(
+                SplashPolicy.SIZE, SplashPolicy.SIZE, android.graphics.Bitmap.Config.ARGB_8888);
+        try {
+            android.graphics.Canvas canvas = new android.graphics.Canvas(bitmap);
+            android.graphics.Paint paint = new android.graphics.Paint(
+                    android.graphics.Paint.ANTI_ALIAS_FLAG);
+            paint.setColor(android.graphics.Color.WHITE);
+            canvas.drawPath(path, paint);
+            int[] pixels = new int[SplashPolicy.SIZE * SplashPolicy.SIZE];
+            bitmap.getPixels(pixels, 0, SplashPolicy.SIZE, 0, 0,
+                    SplashPolicy.SIZE, SplashPolicy.SIZE);
+            byte[] alpha = new byte[pixels.length];
+            for (int i = 0; i < pixels.length; i++) alpha[i] = (byte) (pixels[i] >>> 24);
+            Log.i("PixelSuiteSplash", "Captured Pixel Launcher icon shape: "
+                    + shape.getClass().getName());
+            return alpha;
+        } finally {
+            bitmap.recycle();
+        }
+    }
+
     public static void install(ClassLoader loader) {
         try {
             String base = "com.android.launcher3.";
@@ -117,8 +165,11 @@ public final class HomeSplash {
                                 if (!(icon instanceof AdaptiveIconDrawable) || folder.isInstance(icon)) return;
                                 LayerImage image=LayerImage.from((AdaptiveIconDrawable)icon,context.getResources(),padding/(float)width);
                                 if (image==null) return;
+                                byte[] shapeMask = currentLauncherShapeMask(context);
+                                if (shapeMask == null || shapeMask.length != SplashPolicy.SIZE * SplashPolicy.SIZE) return;
                                 Bundle payload=new Bundle(); payload.putBinder("cookie",key); payload.putLong("time",ticket.stamp);
                                 payload.putString("target",ticket.target.flattenToString()); payload.putInt("background",image.background); payload.putIntArray("foreground",image.foreground);
+                                payload.putByteArray("shapeMask", shapeMask);
                                 payload.putParcelable("accepted",new ResultReceiver(null) {
                                     @Override protected void onReceiveResult(int code,Bundle ignored) {
                                         if (code==1) {
