@@ -196,10 +196,9 @@ final class ClosingBlur {
             if (closed) return;
             try {
                 float progress = Math.max(0f, Math.min(1f, rawProgress));
-                // A symmetric envelope makes the blur appear as the app uncovers
-                // the launcher, then clear again before the home screen settles.
-                float envelope = 4f * progress * (1f - progress);
-                int radius = Math.round(MAX_BLUR_RADIUS_PX * envelope);
+                // Reverse the opening transition: the background starts blurred
+                // behind the full-screen app and clears as the app shrinks to its icon.
+                int radius = Math.round(MAX_BLUR_RADIUS_PX * (1f - progress));
                 invoke(transaction, "setBackgroundBlurRadius", layer, radius);
                 if (radius > 0) {
                     invoke(transaction, "show", layer);
