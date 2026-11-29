@@ -4,7 +4,9 @@ import android.app.ActivityManager;
 import android.content.*;
 import android.content.pm.ActivityInfo;
 import android.graphics.Bitmap;
+import android.graphics.drawable.AdaptiveIconDrawable;
 import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.ColorDrawable;
 import android.os.*;
 import android.util.Log;
 import de.robv.android.xposed.XC_MethodHook;
@@ -139,7 +141,13 @@ public final class ShellSplash {
                     Bitmap image=Bitmap.createBitmap(data.getIntArray("foreground"),SplashPolicy.SIZE,SplashPolicy.SIZE,Bitmap.Config.ARGB_8888);
                     Context shell=(Context)context.get(frame.drawer); image.setDensity(shell.getResources().getDisplayMetrics().densityDpi);
                     BitmapDrawable foreground=new BitmapDrawable(shell.getResources(),image); foreground.setFilterBitmap(true);
-                    color.setInt(call.thisObject,data.getInt("background")); back.set(call.thisObject,null); center.set(call.thisObject,foreground); iconSize.setInt(call.thisObject,frame.size);
+                    // Rebuild the icon as an AdaptiveIconDrawable so Android applies
+                    // the same adaptive-icon mask used by launcher icons instead of
+                    // displaying the foreground as an unmasked square bitmap.
+                    AdaptiveIconDrawable shapedIcon = new AdaptiveIconDrawable(
+                            new ColorDrawable(data.getInt("background")), foreground);
+                    shapedIcon.setBounds(0, 0, frame.size, frame.size);
+                    color.setInt(call.thisObject,data.getInt("background")); back.set(call.thisObject,null); center.set(call.thisObject,shapedIcon); iconSize.setInt(call.thisObject,frame.size);
                     call.setObjectExtra("accepted",data.getParcelable("accepted",ResultReceiver.class));
                     Log.i("PixelSuiteSplash", "SystemUI replaced splash background and foreground for " + frame.target);
                     frame.target=null;
