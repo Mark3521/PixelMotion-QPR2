@@ -361,6 +361,8 @@ public final class Motion implements IXposedHookLoadPackage {
             catch (Throwable error) { log("A11 opening curve hook unavailable: " + error); }
             try { OpeningContent.install(loader); }
             catch (ReflectiveOperationException | RuntimeException | LinkageError error) { log("A10 opening content unavailable: " + error); }
+            try { ClosingBlur.install(loader); }
+            catch (Throwable error) { log("closing blur hook unavailable: " + error); }
         }
         if (workspaceMotion) try { installBackHomeSink(loader, launcher, workspace, hotseat, deviceProfile); }
         catch (Throwable error) { log("A11 back-home sink unavailable: " + error); }
