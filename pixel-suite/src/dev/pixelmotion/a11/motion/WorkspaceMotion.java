@@ -26,6 +26,9 @@ final class WorkspaceMotion {
     };
     private static final float STIFFNESS = 150f;
     private static final float DAMPING = .7f;
+    // Lower damping raises the first return-home overshoot by 50% while
+    // leaving the launch-rise spring unchanged.
+    private static final float RETURN_DAMPING = .64815f;
     private final IdentityHashMap<View, Offset> owned = new IdentityHashMap<>();
     private final Constructor<?> constructor;
     private final Field start, end, velocity;
@@ -123,7 +126,9 @@ final class WorkspaceMotion {
                 end.setFloat(builder, target);
                 velocity.setFloat(builder, initialVelocity);
                 stiffness.invoke(builder, STIFFNESS);
-                damping.invoke(builder, DAMPING);
+                float dampingRatio = nextRising ? DAMPING : RETURN_DAMPING;
+                damping.invoke(builder, dampingRatio);
+                offset.springDamping = dampingRatio;
                 minimum.invoke(builder, 1f);
                 ValueAnimator animator = (ValueAnimator) build.invoke(builder, offset, OFFSET);
                 offset.animator = animator;
@@ -211,7 +216,7 @@ final class WorkspaceMotion {
 
     private static final class Offset {
         final java.lang.ref.WeakReference<View> view;
-        float base, value, speed, springStart, springEnd, springVelocity;
+        float base, value, speed, springStart, springEnd, springVelocity, springDamping = DAMPING;
         boolean writing;
         ValueAnimator animator;
 
@@ -233,8 +238,8 @@ final class WorkspaceMotion {
             speed = 0f;
             if (animator == null || !animator.isRunning()) return;
             double time = animator.getCurrentPlayTime() / 1000.0;
-            double decay = DAMPING * Math.sqrt(STIFFNESS);
-            double frequency = Math.sqrt(STIFFNESS * (1 - DAMPING * DAMPING));
+            double decay = springDamping * Math.sqrt(STIFFNESS);
+            double frequency = Math.sqrt(STIFFNESS * (1 - springDamping * springDamping));
             double a = springStart - springEnd;
             double b = (springVelocity + decay * a) / frequency;
             double phase = frequency * time;
