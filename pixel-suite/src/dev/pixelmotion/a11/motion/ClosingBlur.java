@@ -158,6 +158,20 @@ final class ClosingBlur {
             Class<?> transactionType = Class.forName(
                     "android.view.SurfaceControl$Transaction", false, null);
             Object transaction = transactionType.getDeclaredConstructor().newInstance();
+
+            // Effect layers need an explicit crop to cover the Launcher window.
+            // Without it, the blur region can be empty or much smaller than the workspace.
+            int width = root.getWidth();
+            int height = root.getHeight();
+            if (width <= 0 || height <= 0) {
+                try { invoke(layer, "release"); } catch (Throwable ignored) {}
+                return null;
+            }
+            invoke(transaction, "setPosition", layer, 0f, 0f);
+            invoke(transaction, "setWindowCrop", layer,
+                    new android.graphics.Rect(0, 0, width, height));
+            invoke(transaction, "setLayer", layer, Integer.MAX_VALUE);
+
             BlurSession session = new BlurSession(layer, transaction);
             session.setRadius(MAX_BLUR_RADIUS_PX);
             return session;
