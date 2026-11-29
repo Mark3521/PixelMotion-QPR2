@@ -31,11 +31,15 @@ android {
                         "dev/pixelsuite/splash/**/*.java",
                         "dev/pixelsuite/FeatureConfig.java"
                     )
-                },
-                "../pixel-suite/compile-only"
+                }
             ))
             res.srcDirs("src/main/res")
             assets.srcDirs("src/main/assets")
         }
     }
+}
+
+dependencies {
+    // Compile against Xposed signatures, but never package the stub classes in the APK.
+    compileOnly(project(":xposed-stubs"))
 }
