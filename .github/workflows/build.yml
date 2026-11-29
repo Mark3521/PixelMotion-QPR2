@@ -29,8 +29,10 @@ jobs:
         with:
           gradle-version: "8.13"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      # GitHub-hosted Ubuntu images already provide Android command-line tools.
+      # Avoid setup-android's legacy "tools" package installation.
+      - name: Accept Android SDK licenses
+        run: yes | sdkmanager --licenses
 
       - name: Install Android platform 37
         run: sdkmanager "platforms;android-37" "build-tools;37.0.0"
