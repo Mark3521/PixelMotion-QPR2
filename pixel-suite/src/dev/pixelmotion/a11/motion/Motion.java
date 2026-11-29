@@ -40,6 +40,7 @@ public final class Motion implements IXposedHookLoadPackage {
     private static final WeakHashMap<Object, Boolean> FIXED_TARGETS = new WeakHashMap<>();
     private static final WeakHashMap<Object, Boolean> SYNCED_SPRINGS = new WeakHashMap<>();
     private static final WeakHashMap<Object, AnimatorSet> STAGGERED_ANIMATIONS = new WeakHashMap<>();
+    private static final WeakHashMap<Object, WorkspaceMotion> WORKSPACE_MOTIONS = new WeakHashMap<>();
     private static final WeakHashMap<Object, IdentityHashMap<View, Float>> STAGGERED_BASES = new WeakHashMap<>();
     private static final WeakHashMap<View, Float> SMARTSPACE_BASES = new WeakHashMap<>();
     private static final WeakHashMap<Object, Landing> LANDINGS = new WeakHashMap<>();
@@ -56,8 +57,6 @@ public final class Motion implements IXposedHookLoadPackage {
     private static final int OPEN_TOTAL_MS = Math.round(STOCK_OPEN_MS * OPEN_DURATION_SCALE);
     /** Fixed, gesture-independent strength shared by the back sink and the launch rise. */
     private static final float WORKSPACE_SHIFT_VELOCITY = 6f;
-    /** Stretch only the returning-home workspace element spring timeline by 20%. */
-    private static final float WORKSPACE_DURATION_SCALE = 1.2f;
     private static boolean loggedAnchor, loggedRetarget, loggedSync, loggedClip,
             loggedOpeningCurve, installed, openDurationStretched, loggedBackSink, loggedShift,
             dockLaunch, loggedRecentsDock;
@@ -94,6 +93,11 @@ public final class Motion implements IXposedHookLoadPackage {
         Class<?> launcher = load(LAUNCHER, loader);
         final Field workspace = field(launcher, "mWorkspace");
         final Field hotseat = field(launcher, "mHotseat");
+        if (workspaceMotion) WorkspaceMotion.install();
+        if (workspaceMotion) try { WorkspaceReturn.install(loader); }
+        catch (ReflectiveOperationException error) { log("Workspace touch hooks unavailable: " + error); }
+        try { RevealScaleCleanup.install(loader); }
+        catch (ReflectiveOperationException error) { log("Reveal scale cleanup unavailable: " + error); }
         Class<?> spring = load(UTIL + "RectFSpringAnim", loader);
         Class<?> deviceProfile = load("com.android.launcher3.DeviceProfile", loader);
         final Field listeners = field(spring, "mAnimatorListeners");
@@ -112,11 +116,8 @@ public final class Motion implements IXposedHookLoadPackage {
         final Field pendingAnimation = field(scaling, "animation");
         final Field revealCurve = field(scaling, "SCALE_INTERPOLATOR");
         final Field pendingSet = field(load("com.android.launcher3.anim.AnimatedPropertySetter", loader), "mAnim");
-        // Pixel Launcher 17 / API 37 QPR2 (Launcher 907) adds two boolean
-        // constructor parameters compared with the earlier QPR1 signature.
         java.lang.reflect.Constructor<?> scalingConstructor = scaling.getDeclaredConstructor(
-                load("com.android.launcher3.uioverrides.QuickstepLauncher", loader),
-                spring, RectF.class, boolean.class, boolean.class, boolean.class, boolean.class);
+                load("com.android.launcher3.uioverrides.QuickstepLauncher", loader), spring, RectF.class, boolean.class, boolean.class);
         Class<?> retarget = load(UTIL + "ScalingWorkspaceRevealAnim$2", loader);
         final Field retargetSpring = field(retarget, "$siblingAnimation");
         Method retargetUpdate = method(retarget, "onAnimationUpdate", android.animation.ValueAnimator.class);
@@ -357,26 +358,27 @@ public final class Motion implements IXposedHookLoadPackage {
                     });
         } catch (Throwable error) { log("Dock launch tracking unavailable: " + error); }
         if (iconMotion) {
+            try { ClosingBlur.install(loader); }
+            catch (Throwable error) { log("closing blur hook unavailable: " + error); }
+            try { HomeInterruption.install(loader); }
+            catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+                log("Home interruption hooks unavailable: " + error);
+            }
             try { IconLayers.install(loader, floatingIcon, spring); }
             catch (Throwable error) { log("Icon layer hooks unavailable: " + error); }
             try { installOpeningCurve(loader, launcher, workspace, hotseat, deviceProfile); }
             catch (Throwable error) { log("A11 opening curve hook unavailable: " + error); }
-            try { OpeningContent.install(loader); }
-            catch (ReflectiveOperationException | RuntimeException | LinkageError error) { log("A10 opening content unavailable: " + error); }
-            try { ClosingBlur.install(loader); }
-            catch (Throwable error) { log("closing blur hook unavailable: " + error); }
         }
         if (workspaceMotion) try { installBackHomeSink(loader, launcher, workspace, hotseat, deviceProfile); }
         catch (Throwable error) { log("A11 back-home sink unavailable: " + error); }
         if (workspaceMotion) try {
-            XposedBridge.hookMethod(method(launcher, "onResume"), new XC_MethodHook() {
-                @Override protected void afterHookedMethod(MethodHookParam p) {
-                    if (!onUiThread()) return;
-                    try { settleShift(p.thisObject, loader, workspace, hotseat); }
-                    catch (Throwable error) { log("A11 settle shift skipped: " + error); }
+            XposedBridge.hookMethod(method(launcher, "onDestroy"), new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam p) {
+                    WorkspaceMotion motion = WORKSPACE_MOTIONS.remove(p.thisObject);
+                    if (motion != null) motion.clear();
                 }
             });
-        } catch (Throwable error) { log("A11 settle hook unavailable: " + error); }
+        } catch (ReflectiveOperationException error) { log("Workspace teardown unavailable: " + error); }
         if (pageMotion) try { PageRecoil.install(loader); }
         catch (Throwable error) { log("Workspace page recoil unavailable: " + error); }
     }
@@ -478,8 +480,9 @@ public final class Motion implements IXposedHookLoadPackage {
         final Field transitionOwner = field(runner, "this$0");
         final Field transitionLauncher = field(transition, "mLauncher");
         final Field profile = field(transition, "mDeviceProfile");
-        final Field grid = field(deviceProfile, "workspaceProfile");
+        final Field grid = field(deviceProfile, "mWorkspaceProfile");
         final Field cellHeight = field(grid.getType(), "cellHeightPx");
+        final OpeningIconSource iconSource = OpeningIconSource.load(loader);
         final Class<?> openingRunner = runner;
         // The constructor selects the profile before the runner is attached
         // to its animator. Keep the existing duration for the other launches.
@@ -547,11 +550,11 @@ public final class Motion implements IXposedHookLoadPackage {
                     if (p.hasThrowable() || OPENING_CURVES.containsKey(p.thisObject)) return;
                     Object manager = transitionOwner.get(p.thisObject);
                     OpeningTiming timing = null;
-                    if (openDurationStretched && onUiThread() && OpeningContent.matchesIconLaunch(p.args[2])) {
-                        // Runner 907 passes the same target, icon and drag-layer
-                        // offset that were used to construct AnimOpenProperties.
-                        Rect target = (Rect) p.args[9];
-                        RectF source = (RectF) p.args[10];
+                    // Runner 907 receives the original icon view and bounds for this launch.
+                    Rect target = (Rect) p.args[9];
+                    RectF source = (RectF) p.args[10];
+                    if (openDurationStretched && onUiThread() && iconSource != null
+                            && iconSource.matches((View) p.args[11], target, source)) {
                         int[] offset = (int[]) p.args[12];
                         Object currentProfile = profile.get(manager);
                         Object workspaceGrid = currentProfile == null ? null : grid.get(currentProfile);
@@ -746,23 +749,11 @@ public final class Motion implements IXposedHookLoadPackage {
         float density = workspace.getResources().getDisplayMetrics().density;
         float factor = .2f + .9f * Math.abs(velocity) / 22f;
         float offset = 60f * density * factor;
-        Class<?> builderClass = load("com.android.launcher3.anim.SpringAnimationBuilder", loader);
-        Constructor<?> builderConstructor = builderClass.getDeclaredConstructor(Context.class);
-        Method setStiffness = method(builderClass, "setStiffness", float.class);
-        Method setDamping = method(builderClass, "setDampingRatio", float.class);
-        Method setMinimum = method(builderClass, "setMinimumVisibleChange", float.class);
-        Class<?> floatPropertyClass = load("android.util.FloatProperty", loader);
-        Method build = method(builderClass, "build", Object.class, floatPropertyClass);
-        Field startValue = field(builderClass, "mStartValue");
-        Field endValue = field(builderClass, "mEndValue");
-        Field springVelocity = field(builderClass, "mVelocity");
-        Field translateY = field(load("com.android.launcher3.LauncherAnimUtils", loader), "VIEW_TRANSLATE_Y");
-        Object property = translateY.get(null);
-        Context context = (Context) owner;
-
-        AnimatorSet previous = STAGGERED_ANIMATIONS.get(owner);
-        if (previous != null && previous.isRunning()) previous.cancel();
-        final AnimatorSet animators = new AnimatorSet();
+        WorkspaceMotion motion = WORKSPACE_MOTIONS.get(owner);
+        if (motion == null) {
+            motion = new WorkspaceMotion(loader);
+            WORKSPACE_MOTIONS.put(owner, motion);
+        }
         final ClipGuard clipGuard = new ClipGuard();
         clipGuard.add(workspace);
         if (page instanceof ViewGroup) clipGuard.add((ViewGroup) page);
@@ -771,37 +762,10 @@ public final class Motion implements IXposedHookLoadPackage {
         // clip its overshoot while it travels with the sink/rise.
         addParentClipChain(clipGuard, workspace, 5);
         addParentClipChain(clipGuard, hotseat, 5);
-        clipGuard.disable();
-        // A launch from the dock makes the next sink put the whole dock a
-        // little further than the page, so the dock leads the motion.
         final float dockDistance = dockLaunch ? offset * 1.45f : offset;
+        List<Float> distances = new ArrayList<>();
         for (int i = 0; i < targets.size(); i++) {
-            final View view = targets.get(i);
-            final float distance = i == hotseatIndex ? dockDistance : offset;
-            final float end = rising ? -distance : 0f;
-            float start;
-            if (rising) {
-                start = Math.min(view.getTranslationY(), 0f);
-            } else {
-                // A return normally starts from the raised launch position; if
-                // the launcher restarted, pre-position under the closing app.
-                start = view.getTranslationY() < -1f ? view.getTranslationY() : -distance;
-            }
-            if (Math.abs(start - end) < 1f) continue;
-            view.setTranslationY(start);
-            Object builder = builderConstructor.newInstance(context);
-            startValue.setFloat(builder, start);
-            endValue.setFloat(builder, end);
-            springVelocity.setFloat(builder, 0f);
-            setStiffness.invoke(builder, 150f);
-            setDamping.invoke(builder, rising ? .7f : .45f);
-            setMinimum.invoke(builder, 1f);
-            Animator animator = (Animator) build.invoke(builder, view, property);
-            animator.setStartDelay(delays.get(i));
-            animator.addListener(new AnimatorListenerAdapter() {
-                @Override public void onAnimationEnd(Animator animation) { view.setTranslationY(end); }
-            });
-            animators.play(animator);
+            distances.add(i == hotseatIndex ? dockDistance : offset);
         }
         // Row gradient: the dock uses the base distance and each page row adds
         // a little more, so the top row travels farthest (A11's 1.00-1.24 ramp).
@@ -820,41 +784,15 @@ public final class Motion implements IXposedHookLoadPackage {
                 float height = Math.max(0f, Math.min(1f, (rows + 1 - row) / (float) Math.max(1, rows)));
                 final float extra = offset * .35f * height;
                 if (extra < 1f) continue;
-                final float end = rising ? -extra : 0f;
-                float start;
-                if (rising) {
-                    start = Math.min(child.getTranslationY(), 0f);
-                } else {
-                    start = child.getTranslationY() < -1f ? child.getTranslationY() : -extra;
-                }
-                if (Math.abs(start - end) < 1f) continue;
-                child.setTranslationY(start);
-                Object builder = builderConstructor.newInstance(context);
-                startValue.setFloat(builder, start);
-                endValue.setFloat(builder, end);
-                springVelocity.setFloat(builder, 0f);
-                setStiffness.invoke(builder, 150f);
-                setDamping.invoke(builder, rising ? .7f : .45f);
-                setMinimum.invoke(builder, 1f);
-                Animator animator = (Animator) build.invoke(builder, child, property);
-                animator.addListener(new AnimatorListenerAdapter() {
-                    @Override public void onAnimationEnd(Animator animation) { child.setTranslationY(end); }
-                });
-                animators.play(animator);
+                targets.add(child);
+                distances.add(extra);
+                delays.add(0L);
             }
         }
-        if (animators.getChildAnimations().isEmpty()) {
-            clipGuard.restore();
-            return;
-        }
-        animators.addListener(new AnimatorListenerAdapter() {
-            @Override public void onAnimationEnd(Animator animation) {
-                clipGuard.restore();
-                if (STAGGERED_ANIMATIONS.get(owner) == animators) STAGGERED_ANIMATIONS.remove(owner);
-            }
-        });
-        STAGGERED_ANIMATIONS.put(owner, animators);
-        animators.start();
+        if (rising) motion.animate((Context) owner, targets, distances, delays, true,
+                clipGuard::disable, clipGuard::restore);
+        else motion.returnToHome((Context) owner, targets, distances, delays,
+                clipGuard::disable, clipGuard::restore);
         if (!loggedShift) {
             loggedShift = true;
         }
@@ -863,31 +801,13 @@ public final class Motion implements IXposedHookLoadPackage {
                 + " dock=" + Math.round(dockDistance) + (dockLaunch ? " (dock launch)" : ""));
     }
 
-    /** Restores a raised desktop when a return path did not run the sink. */
-    private static void settleShift(Object owner, ClassLoader loader,
-            Field workspaceField, Field hotseatField) throws Throwable {
-        AnimatorSet running = STAGGERED_ANIMATIONS.get(owner);
-        if (running != null && running.isRunning()) return;
-        ViewGroup workspace = (ViewGroup) workspaceField.get(owner);
-        if (workspace == null || workspace.getWindowToken() == null) return;
-        Class<?> cellClass = load("com.android.launcher3.CellLayout", loader);
-        Field itemsField = field(cellClass, "mShortcutsAndWidgets");
-        Method getCurrentPage = workspace.getClass().getMethod("getCurrentPage");
-        int current = ((Number) getCurrentPage.invoke(workspace)).intValue();
-        View page = current >= 0 && current < workspace.getChildCount()
-                ? workspace.getChildAt(current) : null;
-        boolean raised = false;
-        if (page != null) {
-            Object items = itemsField.get(page);
-            View view = items instanceof View ? (View) items : page;
-            raised |= Math.abs(view.getTranslationY()) > 1f;
-        }
-        ViewGroup hotseat = (ViewGroup) hotseatField.get(owner);
-        if (hotseat != null) {
-            raised |= Math.abs(hotseat.getTranslationY()) > 1f;
-        }
-        if (raised) {
-            shiftWorkspace(owner, WORKSPACE_SHIFT_VELOCITY, loader, workspaceField, hotseatField, false);
+    static void continueWorkspace(Object owner) {
+        WorkspaceMotion motion = WORKSPACE_MOTIONS.get(owner);
+        if (motion == null) return;
+        try { motion.settle((Context) owner); }
+        catch (ReflectiveOperationException error) {
+            motion.clear();
+            log("Workspace interruption settle unavailable: " + error);
         }
     }
 
@@ -1041,17 +961,12 @@ public final class Motion implements IXposedHookLoadPackage {
             Object builder = builderConstructor.newInstance(context);
             startValue.setFloat(builder, start);
             endValue.setFloat(builder, base);
-            // Scale velocity and stiffness together so the same spring path
-            // unfolds over 1.2x the time without changing its travel distance
-            // or damping ratio. Keep the row stagger in the same time scale.
-            springVelocity.setFloat(builder, -direction * velocity * entry.distanceScale
-                    * entry.speedScale / WORKSPACE_DURATION_SCALE);
-            setStiffness.invoke(builder, 150f * entry.speedScale * entry.speedScale
-                    / (WORKSPACE_DURATION_SCALE * WORKSPACE_DURATION_SCALE));
+            springVelocity.setFloat(builder, -direction * velocity * entry.distanceScale * entry.speedScale);
+            setStiffness.invoke(builder, 150f * entry.speedScale * entry.speedScale);
             setDamping.invoke(builder, .7f);
             setMinimum.invoke(builder, 1f);
             Animator animator = (Animator) build.invoke(builder, view, translateProperty);
-            animator.setStartDelay(Math.round(entry.delayMs * WORKSPACE_DURATION_SCALE));
+            animator.setStartDelay(entry.delayMs);
             animator.addListener(new AnimatorListenerAdapter() {
                 @Override public void onAnimationEnd(Animator animation) { view.setTranslationY(base); }
             });
