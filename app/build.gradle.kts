@@ -4,7 +4,9 @@ plugins {
 
 android {
     namespace = "dev.pixelmotion"
-    compileSdk = 37
+    // Match the API 35 compile stubs used by the original ECJ build.
+    // The module still targets Android 17 / API 37 at runtime.
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "dev.pixelmotion.a10.recents"
