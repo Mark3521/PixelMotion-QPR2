@@ -3,21 +3,17 @@ package dev.pixelmotion.a11.motion;
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
-import android.graphics.Rect;
 import android.view.View;
 import android.view.animation.DecelerateInterpolator;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.WeakHashMap;
 
 /**
- * Adds a masked, short-lived blur around the desktop icon while an app closes.
- * Four non-overlapping effect layers leave the active app's home icon unobscured.
- * Blur fade-out has its own clock so it can outlast the window-to-icon spring.
+ * Adds a full-workspace blur while an app closes back to its home icon.
+ * The blur has an independent fade clock and does not mask individual icons.
  */
 final class ClosingBlur {
     private static final int MAX_BLUR_RADIUS_PX = 30;
@@ -44,7 +40,7 @@ final class ClosingBlur {
                     Object floating = closingIcon(p.thisObject, floatingIcon, listeners, opening, original);
                     if (floating instanceof View) {
                         Object source = original.get(floating);
-                        if (source instanceof View) attach(p.thisObject, (View) floating, (View) source);
+                        if (source instanceof View) attach(p.thisObject, (View) source);
                     }
                 } catch (Throwable error) {
                     Motion.log("closing blur attach failed: " + error);
@@ -63,29 +59,24 @@ final class ClosingBlur {
         return null;
     }
 
-    private static void attach(Object spring, View floatingIcon, View homeIcon) throws Throwable {
+    private static void attach(Object spring, View homeIcon) throws Throwable {
         if (ACTIVE.containsKey(spring)) return;
         BlurSession session = BlurSession.create(homeIcon);
-        if (session == null) {
-            Motion.log("closing blur skipped: unable to determine icon exclusion bounds");
-            return;
-        }
+        if (session == null) return;
+
         Method addAnimatorListener = findMethod(
                 spring.getClass(), "addAnimatorListener", Animator.AnimatorListener.class);
         session.setOnClosed(() -> ACTIVE.remove(spring));
-        session.start();
+        ACTIVE.put(spring, true);
         addAnimatorListener.invoke(spring, new AnimatorListenerAdapter() {
-            @Override public void onAnimationEnd(Animator animation) {
-                // Keep this spring marked active until the independent blur fade ends.
-            }
             @Override public void onAnimationCancel(Animator animation) {
                 session.close();
             }
         });
-        ACTIVE.put(spring, true);
+        session.start();
         if (!loggedAttach) {
             loggedAttach = true;
-            Motion.log("closing blur masked around active home icon; fade=" 
+            Motion.log("closing full-workspace blur attached; fade="
                     + CLOSING_BLUR_DURATION_MS + "ms");
         }
     }
@@ -136,67 +127,40 @@ final class ClosingBlur {
     }
 
     private static final class BlurSession {
-        private final List<Object> layers = new ArrayList<>();
+        private final Object layer;
         private final Object transaction;
         private ValueAnimator fade;
         private boolean closed;
         private Runnable onClosed;
 
-        private BlurSession(Object transaction) { this.transaction = transaction; }
+        private BlurSession(Object layer, Object transaction) {
+            this.layer = layer;
+            this.transaction = transaction;
+        }
 
         void setOnClosed(Runnable callback) { onClosed = callback; }
 
         static BlurSession create(View icon) throws Throwable {
             View root = icon.getRootView();
             if (root == null || icon.getWindowToken() == null) return null;
-
-            int[] rootLocation = new int[2];
-            int[] iconLocation = new int[2];
-            root.getLocationOnScreen(rootLocation);
-            icon.getLocationOnScreen(iconLocation);
-            int width = root.getWidth();
-            int height = root.getHeight();
-            if (width <= 0 || height <= 0 || icon.getWidth() <= 0 || icon.getHeight() <= 0) return null;
-
-            // Convert the icon's visible bounds into the parent SurfaceControl's coordinates.
-            int left = Math.max(0, Math.min(width, iconLocation[0] - rootLocation[0]));
-            int top = Math.max(0, Math.min(height, iconLocation[1] - rootLocation[1]));
-            int right = Math.max(left, Math.min(width, left + icon.getWidth()));
-            int bottom = Math.max(top, Math.min(height, top + icon.getHeight()));
-            if (right <= left || bottom <= top) return null;
-
             Object viewRoot = invoke(root, "getViewRootImpl");
             Object parentSurface = invoke(viewRoot, "getSurfaceControl");
             if (parentSurface == null) return null;
 
             Class<?> builderType = Class.forName("android.view.SurfaceControl$Builder", false, null);
-            Class<?> transactionType = Class.forName(
-                    "android.view.SurfaceControl$Transaction", false, null);
-            Object transaction = transactionType.getDeclaredConstructor().newInstance();
-            BlurSession session = new BlurSession(transaction);
-
-            // Four cropped effect layers form a rectangular frame around the icon.
-            session.addLayer(builderType, parentSurface, "top", 0, 0, width, top);
-            session.addLayer(builderType, parentSurface, "bottom", 0, bottom, width, height - bottom);
-            session.addLayer(builderType, parentSurface, "left", 0, top, left, bottom - top);
-            session.addLayer(builderType, parentSurface, "right", right, top, width - right, bottom - top);
-            if (session.layers.isEmpty()) return null;
-            session.setRadius(MAX_BLUR_RADIUS_PX);
-            return session;
-        }
-
-        private void addLayer(Class<?> builderType, Object parent, String name,
-                int x, int y, int width, int height) throws Throwable {
-            if (width <= 0 || height <= 0) return;
             Object builder = builderType.getDeclaredConstructor().newInstance();
-            invoke(builder, "setName", "PixelMotion closing blur " + name);
-            invoke(builder, "setParent", parent);
+            invoke(builder, "setName", "PixelMotion closing workspace blur");
+            invoke(builder, "setParent", parentSurface);
             invoke(builder, "setOpaque", false);
             invoke(builder, "setEffectLayer");
             Object layer = invoke(builder, "build");
-            invoke(transaction, "setPosition", layer, (float) x, (float) y);
-            invoke(transaction, "setWindowCrop", layer, new Rect(0, 0, width, height));
-            layers.add(layer);
+
+            Class<?> transactionType = Class.forName(
+                    "android.view.SurfaceControl$Transaction", false, null);
+            Object transaction = transactionType.getDeclaredConstructor().newInstance();
+            BlurSession session = new BlurSession(layer, transaction);
+            session.setRadius(MAX_BLUR_RADIUS_PX);
+            return session;
         }
 
         void start() {
@@ -217,11 +181,9 @@ final class ClosingBlur {
         private void setRadius(int radius) {
             if (closed) return;
             try {
-                for (Object layer : layers) {
-                    invoke(transaction, "setBackgroundBlurRadius", layer, radius);
-                    if (radius > 0) invoke(transaction, "show", layer);
-                    else invoke(transaction, "hide", layer);
-                }
+                invoke(transaction, "setBackgroundBlurRadius", layer, radius);
+                if (radius > 0) invoke(transaction, "show", layer);
+                else invoke(transaction, "hide", layer);
                 invoke(transaction, "apply");
             } catch (Throwable error) {
                 Motion.log("closing blur frame failed: " + error);
@@ -234,18 +196,14 @@ final class ClosingBlur {
             closed = true;
             if (fade != null && fade.isRunning()) fade.cancel();
             try {
-                for (Object layer : layers) {
-                    invoke(transaction, "setBackgroundBlurRadius", layer, 0);
-                    invoke(transaction, "hide", layer);
-                    invoke(transaction, "remove", layer);
-                }
+                invoke(transaction, "setBackgroundBlurRadius", layer, 0);
+                invoke(transaction, "hide", layer);
+                invoke(transaction, "remove", layer);
                 invoke(transaction, "apply");
             } catch (Throwable error) {
                 Motion.log("closing blur cleanup failed: " + error);
             }
-            for (Object layer : layers) {
-                try { invoke(layer, "release"); } catch (Throwable ignored) {}
-            }
+            try { invoke(layer, "release"); } catch (Throwable ignored) {}
             if (onClosed != null) onClosed.run();
         }
     }
