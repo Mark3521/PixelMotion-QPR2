@@ -28,7 +28,7 @@ final class WorkspaceMotion {
     private static final float DAMPING = .7f;
     // Lower damping raises the first return-home overshoot by 50% while
     // leaving the launch-rise spring unchanged.
-    private static final float RETURN_DAMPING = .64815f;
+    private static final float RETURN_DAMPING = .5f;
     private final IdentityHashMap<View, Offset> owned = new IdentityHashMap<>();
     private final Constructor<?> constructor;
     private final Field start, end, velocity;
