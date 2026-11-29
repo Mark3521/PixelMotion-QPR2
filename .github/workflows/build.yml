@@ -29,8 +29,14 @@ jobs:
         with:
           gradle-version: "8.13"
 
-      # GitHub-hosted Ubuntu images already provide Android command-line tools.
-      # Avoid setup-android's legacy "tools" package installation.
+      # Discover the preinstalled SDK manager; do not install the obsolete "tools" package.
+      - name: Locate Android SDK manager
+        run: |
+          SDKMANAGER="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
+          test -n "$SDKMANAGER"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          echo "ANDROID_SDK_ROOT=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
+
       - name: Accept Android SDK licenses
         run: yes | sdkmanager --licenses
 
