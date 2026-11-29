@@ -17,7 +17,7 @@ import java.util.WeakHashMap;
  */
 final class ClosingBlur {
     private static final int MAX_BLUR_RADIUS_PX = 30;
-    private static final long CLOSING_BLUR_DURATION_MS = 800L;
+    private static final long CLOSING_BLUR_DURATION_MS = 650L;
     private static final WeakHashMap<Object, Boolean> ACTIVE = new WeakHashMap<>();
     private static boolean loggedAttach;
 
