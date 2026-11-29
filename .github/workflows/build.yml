@@ -64,14 +64,30 @@ jobs:
           echo "RELEASE_KEY_ALIAS=$RELEASE_KEY_ALIAS" >> "$GITHUB_ENV"
           echo "RELEASE_KEY_PASSWORD=$RELEASE_KEY_PASSWORD" >> "$GITHUB_ENV"
 
-      - name: Set version name from release tag
-        if: startsWith(github.ref, 'refs/tags/')
-        run: echo "VERSION_NAME=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - name: Set app version from release tag
+        if: github.event_name == 'release'
+        run: |
+          set -euo pipefail
+          VERSION_NAME="${GITHUB_REF_NAME#v}"
+          if [[ ! "$VERSION_NAME" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "Release tag must use vMAJOR.MINOR.PATCH, for example v2.3.17"
+            exit 1
+          fi
+          MAJOR="${BASH_REMATCH[1]}"
+          MINOR="${BASH_REMATCH[2]}"
+          PATCH="${BASH_REMATCH[3]}"
+          if (( 10#$MINOR >= 1000 || 10#$PATCH >= 1000 )); then
+            echo "MINOR and PATCH components must be below 1000"
+            exit 1
+          fi
+          VERSION_CODE=$((10#$MAJOR * 1000000 + 10#$MINOR * 1000 + 10#$PATCH))
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
 
       - name: Build debug and signed release APKs
         run: |
-          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            gradle --no-daemon -PversionName="$VERSION_NAME" :app:assembleDebug :app:assembleRelease
+          if [[ "${GITHUB_EVENT_NAME}" == release ]]; then
+            gradle --no-daemon -PversionName="$VERSION_NAME" -PversionCode="$VERSION_CODE" :app:assembleDebug :app:assembleRelease
           else
             gradle --no-daemon :app:assembleDebug :app:assembleRelease
           fi
