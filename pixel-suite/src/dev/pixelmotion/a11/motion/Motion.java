@@ -830,7 +830,8 @@ public final class Motion implements IXposedHookLoadPackage {
                 endValue.setFloat(builder, end);
                 springVelocity.setFloat(builder, 0f);
                 setStiffness.invoke(builder, 150f);
-                setDamping.invoke(builder, .7f);
+                // Stronger return-to-workspace recoil: reduce damping by 20% only while falling.
+            setDamping.invoke(builder, rising ? .7f : .56f);
                 setMinimum.invoke(builder, 1f);
                 Animator animator = (Animator) build.invoke(builder, child, property);
                 animator.addListener(new AnimatorListenerAdapter() {
