@@ -5,4 +5,5 @@ public final class XposedBridge {
     public static Object invokeOriginalMethod(java.lang.reflect.Member method, Object thisObject,
             Object[] args) throws Throwable { return null; }
     public static void log(String message) { }
+    public static void log(Throwable throwable) { }
 }
