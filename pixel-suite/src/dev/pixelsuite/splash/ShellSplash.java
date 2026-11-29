@@ -4,9 +4,14 @@ import android.app.ActivityManager;
 import android.content.*;
 import android.content.pm.ActivityInfo;
 import android.graphics.Bitmap;
-import android.graphics.drawable.AdaptiveIconDrawable;
-import android.graphics.drawable.BitmapDrawable;
-import android.graphics.drawable.ColorDrawable;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.PixelFormat;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
+import android.graphics.Rect;
+import android.graphics.drawable.Drawable;
+import java.nio.ByteBuffer;
 import android.os.*;
 import android.util.Log;
 import de.robv.android.xposed.XC_MethodHook;
@@ -38,8 +43,9 @@ public final class ShellSplash {
                 @Override public void onReceive(Context unused,Intent intent) {
                     if (getSentFromUid()!=launcherUid || !SplashPolicy.LAUNCHER.equals(getSentFromPackage()) || !SplashPolicy.ACTION.equals(intent.getAction())) return;
                     Bundle data=intent.getExtras(); if (data==null) return;
-                    IBinder key=data.getBinder("cookie"); long stamp=data.getLong("time"); int[] pixels=data.getIntArray("foreground");
+                    IBinder key=data.getBinder("cookie"); long stamp=data.getLong("time"); int[] pixels=data.getIntArray("foreground"); byte[] shapeMask=data.getByteArray("shapeMask");
                     if (key==null || !SplashPolicy.fresh(stamp,SystemClock.uptimeMillis()) || pixels==null || pixels.length!=SplashPolicy.SIZE*SplashPolicy.SIZE
+                            || shapeMask==null || shapeMask.length!=SplashPolicy.SIZE*SplashPolicy.SIZE
                             || (data.getInt("background")>>>24)!=255 || data.getString("target")==null) return;
                     synchronized(entries) {
                         entries.put(key,stamp,data.getString("target"),data,SystemClock.uptimeMillis()); entries.notifyAll();
@@ -118,6 +124,45 @@ public final class ShellSplash {
                 + matches.size() + "; candidates=" + seen);
     }
 
+
+    /** Draws the launch icon through the mask supplied by Pixel Launcher. */
+    private static final class ShapeMaskedDrawable extends Drawable {
+        private final Bitmap foreground;
+        private final Bitmap mask;
+        private final Paint backgroundPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint foregroundPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+        private final Paint maskPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Rect source;
+        private int alpha = 255;
+
+        ShapeMaskedDrawable(int background, Bitmap foreground, Bitmap mask) {
+            this.foreground = foreground;
+            this.mask = mask;
+            this.source = new Rect(0, 0, foreground.getWidth(), foreground.getHeight());
+            backgroundPaint.setColor(background);
+            maskPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
+        }
+
+        @Override public void draw(Canvas canvas) {
+            Rect bounds = getBounds();
+            int save = canvas.saveLayer(bounds.left, bounds.top, bounds.right, bounds.bottom, null);
+            backgroundPaint.setAlpha(alpha);
+            foregroundPaint.setAlpha(alpha);
+            canvas.drawRect(bounds, backgroundPaint);
+            canvas.drawBitmap(foreground, source, bounds, foregroundPaint);
+            canvas.drawBitmap(mask, source, bounds, maskPaint);
+            canvas.restoreToCount(save);
+        }
+
+        @Override public void setAlpha(int value) { alpha = value; invalidateSelf(); }
+        @Override public void setColorFilter(android.graphics.ColorFilter filter) {
+            foregroundPaint.setColorFilter(filter);
+            backgroundPaint.setColorFilter(filter);
+            invalidateSelf();
+        }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
     public static void install(ClassLoader loader) {
         try {
             Class<?> drawer=loader.loadClass("com.android.wm.shell.startingsurface.SplashscreenContentDrawer"), builder=loader.loadClass(drawer.getName()+"$SplashViewBuilder");
@@ -139,14 +184,17 @@ public final class ShellSplash {
                         return;
                     }
                     Bitmap image=Bitmap.createBitmap(data.getIntArray("foreground"),SplashPolicy.SIZE,SplashPolicy.SIZE,Bitmap.Config.ARGB_8888);
-                    Context shell=(Context)context.get(frame.drawer); image.setDensity(shell.getResources().getDisplayMetrics().densityDpi);
-                    BitmapDrawable foreground=new BitmapDrawable(shell.getResources(),image); foreground.setFilterBitmap(true);
-                    // Rebuild the icon as an AdaptiveIconDrawable so Android applies
-                    // the same adaptive-icon mask used by launcher icons instead of
-                    // displaying the foreground as an unmasked square bitmap.
-                    AdaptiveIconDrawable shapedIcon = new AdaptiveIconDrawable(
-                            new ColorDrawable(data.getInt("background")), foreground);
-                    shapedIcon.setBounds(0, 0, frame.size, frame.size);
+                    Context shell=(Context)context.get(frame.drawer);
+                    int density=shell.getResources().getDisplayMetrics().densityDpi;
+                    image.setDensity(density);
+                    Bitmap mask=Bitmap.createBitmap(SplashPolicy.SIZE,SplashPolicy.SIZE,Bitmap.Config.ALPHA_8);
+                    mask.copyPixelsFromBuffer(ByteBuffer.wrap(data.getByteArray("shapeMask")));
+                    mask.setDensity(density);
+                    // Use the exact Launcher ShapeDelegate mask rasterized in the
+                    // Launcher process. Do not let SystemUI apply its own icon mask.
+                    ShapeMaskedDrawable shapedIcon=new ShapeMaskedDrawable(
+                            data.getInt("background"),image,mask);
+                    shapedIcon.setBounds(0,0,frame.size,frame.size);
                     color.setInt(call.thisObject,data.getInt("background")); back.set(call.thisObject,null); center.set(call.thisObject,shapedIcon); iconSize.setInt(call.thisObject,frame.size);
                     call.setObjectExtra("accepted",data.getParcelable("accepted",ResultReceiver.class));
                     Log.i("PixelSuiteSplash", "SystemUI replaced splash background and foreground for " + frame.target);
