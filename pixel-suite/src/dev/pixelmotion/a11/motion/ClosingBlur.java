@@ -2,7 +2,6 @@ package dev.pixelmotion.a11.motion;
 
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
-import android.graphics.RectF;
 import android.view.View;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
@@ -25,30 +24,40 @@ final class ClosingBlur {
     private ClosingBlur() {}
 
     static void install(ClassLoader loader) throws Throwable {
-        Class<?> manager = Motion.load("com.android.launcher3.QuickstepTransitionManager", loader);
-        int count = 0;
-        for (Method candidate : manager.getDeclaredMethods()) {
-            if (!"getClosingWindowAnimators".equals(candidate.getName())) continue;
-            candidate.setAccessible(true);
-            XposedBridge.hookMethod(candidate, new XC_MethodHook() {
-                @Override protected void afterHookedMethod(MethodHookParam p) {
-                    if (p.hasThrowable() || !Motion.onUiThread() || p.getResult() == null) return;
-                    try {
-                        attach(p.thisObject, p.getResult(), p.args, loader);
-                    } catch (Throwable error) {
-                        Motion.log("closing blur attach failed: " + error);
-                    }
+        Class<?> spring = Motion.load("com.android.quickstep.util.RectFSpringAnim", loader);
+        Class<?> floatingIcon = Motion.load("com.android.launcher3.views.FloatingIconView", loader);
+        Class<?> deviceProfile = Motion.load("com.android.launcher3.DeviceProfile", loader);
+        Field listeners = Motion.field(spring, "mAnimatorListeners");
+        Field opening = Motion.field(floatingIcon, "mIsOpening");
+        Field original = Motion.field(floatingIcon, "mOriginalIcon");
+        Method start = Motion.method(spring, "start", android.content.Context.class,
+                deviceProfile, android.graphics.PointF.class);
+
+        XposedBridge.hookMethod(start, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (!Motion.onUiThread() || p.thisObject.getClass() != spring) return;
+                try {
+                    Object icon = closingIcon(p.thisObject, floatingIcon, listeners, opening, original);
+                    if (icon instanceof View) attach(p.thisObject, (View) icon, loader);
+                } catch (Throwable error) {
+                    Motion.log("closing blur attach failed: " + error);
                 }
-            });
-            count++;
-        }
-        if (count == 0) throw new NoSuchMethodException("QuickstepTransitionManager.getClosingWindowAnimators");
-        Motion.log("closing blur hook installed (" + count + " method(s))");
+            }
+        });
+        Motion.log("closing blur hook installed on RectFSpringAnim.start");
     }
 
-    private static void attach(Object manager, Object spring, Object[] args, ClassLoader loader)
-            throws Throwable {
-        if (ACTIVE.containsKey(spring) || hasTranslucentClosingTarget(args)) return;
+    private static Object closingIcon(Object spring, Class<?> floatingIcon, Field listeners,
+            Field opening, Field original) throws IllegalAccessException {
+        for (Object entry : (java.util.List<?>) listeners.get(spring)) {
+            if (floatingIcon.isInstance(entry) && !opening.getBoolean(entry)
+                    && original.get(entry) != null) return entry;
+        }
+        return null;
+    }
+
+    private static void attach(Object spring, View icon, ClassLoader loader) throws Throwable {
+        if (ACTIVE.containsKey(spring)) return;
 
         Class<?> updateListener = Motion.load(
                 "com.android.quickstep.util.RectFSpringAnim$OnUpdateListener", loader);
@@ -56,7 +65,7 @@ final class ClosingBlur {
         Method addAnimatorListener = findMethod(
                 spring.getClass(), "addAnimatorListener", Animator.AnimatorListener.class);
 
-        BlurSession session = BlurSession.create(manager);
+        BlurSession session = BlurSession.create(icon);
         if (session == null) return;
 
         Object listener = Proxy.newProxyInstance(loader, new Class<?>[]{updateListener},
@@ -91,27 +100,8 @@ final class ClosingBlur {
         ACTIVE.put(spring, true);
         if (!loggedAttach) {
             loggedAttach = true;
-            Motion.log("closing blur attached to home spring");
+            Motion.log("closing blur attached to app-to-icon spring");
         }
-    }
-
-    private static boolean hasTranslucentClosingTarget(Object[] args) {
-        if (args == null) return false;
-        for (Object arg : args) {
-            if (arg == null || !arg.getClass().isArray()) continue;
-            int length = java.lang.reflect.Array.getLength(arg);
-            for (int i = 0; i < length; i++) {
-                Object target = java.lang.reflect.Array.get(arg, i);
-                if (target == null) continue;
-                try {
-                    Field mode = findField(target.getClass(), "mode");
-                    Field translucent = findField(target.getClass(), "isTranslucent");
-                    if (mode != null && translucent != null && mode.getInt(target) == 2
-                            && translucent.getBoolean(target)) return true;
-                } catch (Throwable ignored) {}
-            }
-        }
-        return false;
     }
 
     private static Method findMethod(Class<?> type, String name, Class<?>... parameterTypes)
@@ -180,11 +170,9 @@ final class ClosingBlur {
             this.transaction = transaction;
         }
 
-        static BlurSession create(Object manager) throws Throwable {
-            Field launcherField = findField(manager.getClass(), "mLauncher");
-            Object launcher = launcherField == null ? null : launcherField.get(manager);
-            Object dragLayer = invoke(launcher, "getDragLayer");
-            Object viewRoot = invoke(dragLayer, "getViewRootImpl");
+        static BlurSession create(View icon) throws Throwable {
+            View root = icon.getRootView();
+            Object viewRoot = invoke(root, "getViewRootImpl");
             Object parentSurface = invoke(viewRoot, "getSurfaceControl");
             if (parentSurface == null) return null;
 
