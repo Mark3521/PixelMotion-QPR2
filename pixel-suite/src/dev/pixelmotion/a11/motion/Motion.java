@@ -58,7 +58,7 @@ public final class Motion implements IXposedHookLoadPackage {
     /** Fixed, gesture-independent strength shared by the back sink and the launch rise. */
     private static final float WORKSPACE_SHIFT_VELOCITY = 6f;
     private static boolean loggedAnchor, loggedRetarget, loggedSync, loggedClip,
-            loggedOpeningCurve, installed, openDurationStretched, loggedBackSink, loggedShift,
+            loggedOpeningCurve, loggedOpeningRunner, installed, openDurationStretched, loggedBackSink, loggedShift,
             dockLaunch, loggedRecentsDock;
 
     @Override public void handleLoadPackage(final LoadPackageParam pkg) throws Throwable {
@@ -475,6 +475,13 @@ public final class Motion implements IXposedHookLoadPackage {
         final Field windowRadius = field(runner, "mWindowRadius");
         final Field iconAlpha = field(runner, "mIconAlpha");
         final Field cropToInset = field(runner, "val$cropToInset");
+        // Launcher 907 captures both floating-icon and original launcher-icon bounds.
+        // The opening morph starts from val$launcherIconBounds, not val$floatingIconBounds.
+        final Field launchCrop = field(runner, "val$crop");
+        final Field launcherIconBounds = field(runner, "val$launcherIconBounds");
+        final Field launchIconView = field(runner, "val$v");
+        final Field bottomInsetPos = field(runner, "val$bottomInsetPos");
+        final Field floatingView = field(runner, "val$floatingView");
         final Field interpolator = field(prop, "interpolator");
         final Method update = method(runner, "onUpdate", float.class, boolean.class);
         final Class<?> transition = load("com.android.launcher3.QuickstepTransitionManager", loader);
@@ -545,6 +552,8 @@ public final class Motion implements IXposedHookLoadPackage {
             }
         };
         XposedBridge.hookMethod(update, curveHook);
+        log("app opening hooks installed: runner=" + runner.getName()
+                + ", constructors=" + runner.getDeclaredConstructors().length);
         for (Constructor<?> constructor : runner.getDeclaredConstructors()) {
             XposedBridge.hookMethod(constructor, new XC_MethodHook() {
                 @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
@@ -552,14 +561,16 @@ public final class Motion implements IXposedHookLoadPackage {
                     Object manager = transitionOwner.get(p.thisObject);
                     OpeningTiming timing = null;
                     // Runner 907 receives the original icon view and bounds for this launch.
-                    Rect target = (Rect) p.args[9];
-                    RectF source = (RectF) p.args[10];
+                    Rect target = (Rect) launchCrop.get(p.thisObject);
+                    RectF source = (RectF) launcherIconBounds.get(p.thisObject);
+                    View iconView = (View) launchIconView.get(p.thisObject);
                     if (openDurationStretched && onUiThread() && iconSource != null
-                            && iconSource.matches((View) p.args[11], target, source)) {
-                        int[] offset = (int[]) p.args[12];
+                            && target != null && source != null && iconView != null
+                            && iconSource.matches(iconView, target, source)) {
+                        int[] offset = (int[]) bottomInsetPos.get(p.thisObject);
                         Object currentProfile = profile.get(manager);
                         Object workspaceGrid = currentProfile == null ? null : grid.get(currentProfile);
-                        if (workspaceGrid != null) {
+                        if (workspaceGrid != null && offset != null && offset.length > 1) {
                             timing = OpeningTiming.select(source.top, source.centerY(),
                                     target.centerY() - offset[1], cellHeight.getInt(workspaceGrid));
                         }
@@ -567,7 +578,15 @@ public final class Motion implements IXposedHookLoadPackage {
                     applyOpeningCurve(p.thisObject, dx, dy, iconScale, cropCenterX,
                             cropCenterY, cropWidth, cropHeight, windowRadius, iconAlpha, interpolator, timing);
                     OPENING_CURVES.put(p.thisObject, timing);
-                    IconLayers.setOpeningFade((View) p.args[14], timing != null && !(Boolean) p.args[13]);
+                    IconLayers.setOpeningFade((View) floatingView.get(p.thisObject),
+                            timing != null && !cropToInset.getBoolean(p.thisObject));
+                    if (!loggedOpeningRunner) {
+                        loggedOpeningRunner = true;
+                        log("app opening runner created: icon="
+                                + (iconView == null ? "null" : iconView.getClass().getName())
+                                + ", crop=" + target + ", launcherIconBounds=" + source
+                                + ", profileTiming=" + timing);
+                    }
                     // Sign-flipped version of the back-to-home sink: the grid
                     // starts below its resting place and rises as the app opens.
                     Object owner = manager == null ? null : transitionLauncher.get(manager);
