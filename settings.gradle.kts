@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "PixelMotion"
-include(":app")
+include(":app", ":xposed-stubs")
