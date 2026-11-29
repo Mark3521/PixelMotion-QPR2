@@ -123,9 +123,11 @@ final class MotionCurve {
         float drag = Float.isFinite(dragFraction) ? dragFraction : 0f;
         // A quick flick can be much faster than 2 dp/ms, and the drag can
         // continue well past the recents threshold (drag fraction 1).
-        return 3.5f + 4f * ease((speed - .22f) / (2.3f - .22f))
+        // Increase the desktop return-to-home recoil peak by 20%; landingDamping()
+        // derives a matching damping ratio so the first overshoot reaches this target.
+        return 1.2f * (3.5f + 4f * ease((speed - .22f) / (2.3f - .22f))
                 + 4f * ease((speed - 2f) / (12f - 2f))
-                + 5f * ease((drag - .08f) / (2.8f - .08f));
+                + 5f * ease((drag - .08f) / (2.8f - .08f)));
     }
 
     /** Choose damping for the original Y spring, using its actual, already-clamped velocity.
