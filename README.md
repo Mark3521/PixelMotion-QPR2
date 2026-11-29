@@ -92,7 +92,8 @@ GitHub Actions 在以下场景执行构建：
 ## 项目结构
 
 - `app/`：Android 应用模块、Xposed 入口、模块清单及资源。
-- `xposed-stubs/`：仅用于编译期的 Xposed API 声明，不会打包进 APK。
+- `xposed-stubs/`：仅用于编译期的 Xposed API 声明，不会打包进 APK；其声明文件目前由 `pixel-suite/compile-only/` 提供。
+- `pixel-suite/src/`：保留桌面动效与分层启动页仍在使用的底层实现，Gradle 仅选取 `dev/pixelmotion/a11/motion/` 和 `dev/pixelsuite/splash/` 两个包参与构建；旧版多任务、Dock、AOD 和设置 UI 不会被编译进当前 APK。
 - `.github/workflows/build.yml`：自动构建、签名验证与 Release 发布流程。
 
 当前入口类为 `dev.pixelsuite.DesktopMotionModule`。模块仅在 Android API 37 上加载，并只对受支持的 Pixel Launcher 17（versionCode 907）启用桌面动效。
