@@ -116,8 +116,9 @@ public final class Motion implements IXposedHookLoadPackage {
         final Field pendingAnimation = field(scaling, "animation");
         final Field revealCurve = field(scaling, "SCALE_INTERPOLATOR");
         final Field pendingSet = field(load("com.android.launcher3.anim.AnimatedPropertySetter", loader), "mAnim");
-        java.lang.reflect.Constructor<?> scalingConstructor = scaling.getDeclaredConstructor(
-                load("com.android.launcher3.uioverrides.QuickstepLauncher", loader), spring, RectF.class, boolean.class, boolean.class);
+        java.lang.reflect.Constructor<?> scalingConstructor = findScalingConstructor(
+                scaling, load("com.android.launcher3.uioverrides.QuickstepLauncher", loader), spring);
+        log("ScalingWorkspaceRevealAnim constructor: " + scalingConstructor);
         Class<?> retarget = load(UTIL + "ScalingWorkspaceRevealAnim$2", loader);
         final Field retargetSpring = field(retarget, "$siblingAnimation");
         Method retargetUpdate = method(retarget, "onAnimationUpdate", android.animation.ValueAnimator.class);
@@ -1164,6 +1165,44 @@ public final class Motion implements IXposedHookLoadPackage {
         } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
             log("Home fling direction unavailable: " + error);
         }
+    }
+
+    /**
+     * Launcher 907 builds expose additional boolean constructor options on
+     * ScalingWorkspaceRevealAnim. Match the stable leading parameter types and
+     * accept any trailing boolean options, leaving their native call-site values
+     * untouched. Prefer the most specific (longest) compatible constructor.
+     */
+    private static Constructor<?> findScalingConstructor(Class<?> type, Class<?> launcher,
+            Class<?> spring) throws NoSuchMethodException {
+        Constructor<?> match = null;
+        for (Constructor<?> candidate : type.getDeclaredConstructors()) {
+            Class<?>[] parameters = candidate.getParameterTypes();
+            if (parameters.length < 5 || parameters[0] != launcher
+                    || parameters[1] != spring || parameters[2] != RectF.class
+                    || parameters[3] != boolean.class || parameters[4] != boolean.class) {
+                continue;
+            }
+            boolean compatible = true;
+            for (int i = 5; i < parameters.length; i++) {
+                if (parameters[i] != boolean.class) {
+                    compatible = false;
+                    break;
+                }
+            }
+            if (!compatible) continue;
+            if (match == null || parameters.length > match.getParameterTypes().length) {
+                match = candidate;
+            } else if (parameters.length == match.getParameterTypes().length) {
+                throw new NoSuchMethodException("Ambiguous ScalingWorkspaceRevealAnim constructors: "
+                        + match + " and " + candidate);
+            }
+        }
+        if (match == null) {
+            throw new NoSuchMethodException("No compatible ScalingWorkspaceRevealAnim constructor in "
+                    + type.getName());
+        }
+        return match;
     }
 
     static boolean onUiThread() { return Looper.myLooper() == Looper.getMainLooper(); }
