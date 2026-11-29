@@ -4,16 +4,15 @@ plugins {
 
 android {
     namespace = "dev.pixelmotion"
-    // Match the API 35 compile stubs used by the original ECJ build.
-    // The module still targets Android 17 / API 37 at runtime.
+    // Compile against API 35 stubs; runtime hooks target Android 17 / API 37.
     compileSdk = 35
 
     defaultConfig {
         applicationId = "dev.pixelmotion.a10.recents"
         minSdk = 37
         targetSdk = 37
-        versionCode = providers.gradleProperty("versionCode").orElse("58").get().toInt()
-        versionName = providers.gradleProperty("versionName").orElse("2.3.16-dev").get()
+        versionCode = providers.gradleProperty("versionCode").orElse("1000").get().toInt()
+        versionName = providers.gradleProperty("versionName").orElse("0.1.0-dev").get()
     }
 
     signingConfigs {
