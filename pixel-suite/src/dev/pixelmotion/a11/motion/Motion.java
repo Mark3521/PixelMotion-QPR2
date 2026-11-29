@@ -93,13 +93,18 @@ public final class Motion implements IXposedHookLoadPackage {
         Class<?> launcher = load(LAUNCHER, loader);
         final Field workspace = field(launcher, "mWorkspace");
         final Field hotseat = field(launcher, "mHotseat");
+        Class<?> deviceProfile = load("com.android.launcher3.DeviceProfile", loader);
+        // Install app-opening hooks before the larger closing/workspace hook graph.
+        // A failure in an unrelated swipe/return hook must not prevent app launches
+        // from receiving their own animation hooks.
+        if (iconMotion) try { installOpeningCurve(loader, launcher, workspace, hotseat, deviceProfile); }
+        catch (Throwable error) { log("A11 opening curve hook unavailable: " + error); }
         if (workspaceMotion) WorkspaceMotion.install();
         if (workspaceMotion) try { WorkspaceReturn.install(loader); }
         catch (ReflectiveOperationException error) { log("Workspace touch hooks unavailable: " + error); }
         try { RevealScaleCleanup.install(loader); }
         catch (ReflectiveOperationException error) { log("Reveal scale cleanup unavailable: " + error); }
         Class<?> spring = load(UTIL + "RectFSpringAnim", loader);
-        Class<?> deviceProfile = load("com.android.launcher3.DeviceProfile", loader);
         final Field listeners = field(spring, "mAnimatorListeners");
         final Field tracking = field(spring, "mTracking");
         final Field startRect = field(spring, "mStartRect");
@@ -367,8 +372,6 @@ public final class Motion implements IXposedHookLoadPackage {
             }
             try { IconLayers.install(loader, floatingIcon, spring); }
             catch (Throwable error) { log("Icon layer hooks unavailable: " + error); }
-            try { installOpeningCurve(loader, launcher, workspace, hotseat, deviceProfile); }
-            catch (Throwable error) { log("A11 opening curve hook unavailable: " + error); }
         }
         if (workspaceMotion) try { installBackHomeSink(loader, launcher, workspace, hotseat, deviceProfile); }
         catch (Throwable error) { log("A11 back-home sink unavailable: " + error); }
