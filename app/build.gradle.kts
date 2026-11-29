@@ -23,19 +23,17 @@ android {
 
     sourceSets {
         getByName("main") {
-            java {
-                srcDirs("src/main/java", "../pixel-suite/src", "../pixel-suite/compile-only")
-                // Keep the desktop-motion and splash pipeline; remove the old suite entry,
-                // settings UI, overview/recents implementation, and all AOD code.
-                exclude(
-                    "dev/pixelsuite/PixelSuiteModule.java",
-                    "dev/pixelsuite/SettingsActivity.java",
-                    "dev/pixelsuite/ModulePreferences.java",
-                    "dev/pixelsuite/UpgradePreferences.java",
-                    "dev/pixelmotion/a10/recents/**",
-                    "dev/pixelambient/aod/**"
-                )
-            }
+            java.setSrcDirs(listOf(
+                "src/main/java",
+                fileTree("../pixel-suite/src") {
+                    include(
+                        "dev/pixelmotion/a11/motion/**/*.java",
+                        "dev/pixelsuite/splash/**/*.java",
+                        "dev/pixelsuite/FeatureConfig.java"
+                    )
+                },
+                "../pixel-suite/compile-only"
+            ))
             res.srcDirs("src/main/res")
             assets.srcDirs("src/main/assets")
         }
