@@ -193,11 +193,6 @@ final class MotionCurve {
         }
     }
 
-    static boolean iconGeometry(float startWidth, float startHeight, float endWidth, float endHeight) {
-        return startWidth > 0f && startHeight > startWidth && endWidth > 0f && endHeight > 0f
-                && endWidth < startWidth * .48f && endHeight < startHeight * .42f;
-    }
-
     static boolean hasBounds(float width, float height) {
         return Float.isFinite(width) && Float.isFinite(height) && width > 0f && height > 0f;
     }
