@@ -72,15 +72,14 @@ final class ClosingBlur {
         }
         Method addAnimatorListener = findMethod(
                 spring.getClass(), "addAnimatorListener", Animator.AnimatorListener.class);
+        session.setOnClosed(() -> ACTIVE.remove(spring));
         session.start();
         addAnimatorListener.invoke(spring, new AnimatorListenerAdapter() {
             @Override public void onAnimationEnd(Animator animation) {
-                // Let the independent blur fade finish after the spring.
-                ACTIVE.remove(spring);
+                // Keep this spring marked active until the independent blur fade ends.
             }
             @Override public void onAnimationCancel(Animator animation) {
                 session.close();
-                ACTIVE.remove(spring);
             }
         });
         ACTIVE.put(spring, true);
@@ -141,8 +140,11 @@ final class ClosingBlur {
         private final Object transaction;
         private ValueAnimator fade;
         private boolean closed;
+        private Runnable onClosed;
 
         private BlurSession(Object transaction) { this.transaction = transaction; }
+
+        void setOnClosed(Runnable callback) { onClosed = callback; }
 
         static BlurSession create(View icon) throws Throwable {
             View root = icon.getRootView();
@@ -244,6 +246,7 @@ final class ClosingBlur {
             for (Object layer : layers) {
                 try { invoke(layer, "release"); } catch (Throwable ignored) {}
             }
+            if (onClosed != null) onClosed.run();
         }
     }
 }
