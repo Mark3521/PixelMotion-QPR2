@@ -13,7 +13,7 @@ android {
         minSdk = 37
         targetSdk = 37
         versionCode = 58
-        versionName = "2.3.16-dev"
+        versionName = providers.gradleProperty("versionName").orElse("2.3.16-dev").get()
     }
 
     signingConfigs {
