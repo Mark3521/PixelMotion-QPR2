@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - "refactor/**"
   pull_request:
   workflow_dispatch:
   release:
@@ -70,7 +69,7 @@ jobs:
           set -euo pipefail
           VERSION_NAME="${GITHUB_REF_NAME#v}"
           if [[ ! "$VERSION_NAME" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-            echo "Release tag must use vMAJOR.MINOR.PATCH, for example v2.3.17"
+            echo "Release tag must use vMAJOR.MINOR.PATCH, for example v0.1.0"
             exit 1
           fi
           MAJOR="${BASH_REMATCH[1]}"
