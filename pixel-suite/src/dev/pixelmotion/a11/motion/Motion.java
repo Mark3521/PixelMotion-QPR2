@@ -790,7 +790,7 @@ public final class Motion implements IXposedHookLoadPackage {
             endValue.setFloat(builder, end);
             springVelocity.setFloat(builder, 0f);
             setStiffness.invoke(builder, 150f);
-            setDamping.invoke(builder, .7f);
+            setDamping.invoke(builder, rising ? .7f : .56f);
             setMinimum.invoke(builder, 1f);
             Animator animator = (Animator) build.invoke(builder, view, property);
             animator.setStartDelay(delays.get(i));
@@ -830,7 +830,7 @@ public final class Motion implements IXposedHookLoadPackage {
                 endValue.setFloat(builder, end);
                 springVelocity.setFloat(builder, 0f);
                 setStiffness.invoke(builder, 150f);
-                setDamping.invoke(builder, .7f);
+                setDamping.invoke(builder, rising ? .7f : .56f);
                 setMinimum.invoke(builder, 1f);
                 Animator animator = (Animator) build.invoke(builder, child, property);
                 animator.addListener(new AnimatorListenerAdapter() {
