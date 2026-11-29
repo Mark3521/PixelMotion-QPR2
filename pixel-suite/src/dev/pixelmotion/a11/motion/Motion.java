@@ -771,7 +771,9 @@ public final class Motion implements IXposedHookLoadPackage {
         }
         float density = workspace.getResources().getDisplayMetrics().density;
         float factor = .2f + .9f * Math.abs(velocity) / 22f;
-        float offset = 60f * density * factor;
+        // Increase only the return-to-home displacement; keep app-opening rise unchanged.
+        float amplitudeScale = rising ? 1f : 1.5f;
+        float offset = 60f * density * factor * amplitudeScale;
         WorkspaceMotion motion = WORKSPACE_MOTIONS.get(owner);
         if (motion == null) {
             motion = new WorkspaceMotion(loader);
