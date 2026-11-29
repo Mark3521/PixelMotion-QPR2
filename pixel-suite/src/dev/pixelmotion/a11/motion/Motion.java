@@ -56,6 +56,8 @@ public final class Motion implements IXposedHookLoadPackage {
     private static final int OPEN_TOTAL_MS = Math.round(STOCK_OPEN_MS * OPEN_DURATION_SCALE);
     /** Fixed, gesture-independent strength shared by the back sink and the launch rise. */
     private static final float WORKSPACE_SHIFT_VELOCITY = 6f;
+    /** Stretch only the returning-home workspace element spring timeline by 20%. */
+    private static final float WORKSPACE_DURATION_SCALE = 1.2f;
     private static boolean loggedAnchor, loggedRetarget, loggedSync, loggedClip,
             loggedOpeningCurve, installed, openDurationStretched, loggedBackSink, loggedShift,
             dockLaunch, loggedRecentsDock;
@@ -1039,12 +1041,17 @@ public final class Motion implements IXposedHookLoadPackage {
             Object builder = builderConstructor.newInstance(context);
             startValue.setFloat(builder, start);
             endValue.setFloat(builder, base);
-            springVelocity.setFloat(builder, -direction * velocity * entry.distanceScale * entry.speedScale);
-            setStiffness.invoke(builder, 150f * entry.speedScale * entry.speedScale);
+            // Scale velocity and stiffness together so the same spring path
+            // unfolds over 1.2x the time without changing its travel distance
+            // or damping ratio. Keep the row stagger in the same time scale.
+            springVelocity.setFloat(builder, -direction * velocity * entry.distanceScale
+                    * entry.speedScale / WORKSPACE_DURATION_SCALE);
+            setStiffness.invoke(builder, 150f * entry.speedScale * entry.speedScale
+                    / (WORKSPACE_DURATION_SCALE * WORKSPACE_DURATION_SCALE));
             setDamping.invoke(builder, .7f);
             setMinimum.invoke(builder, 1f);
             Animator animator = (Animator) build.invoke(builder, view, translateProperty);
-            animator.setStartDelay(entry.delayMs);
+            animator.setStartDelay(Math.round(entry.delayMs * WORKSPACE_DURATION_SCALE));
             animator.addListener(new AnimatorListenerAdapter() {
                 @Override public void onAnimationEnd(Animator animation) { view.setTranslationY(base); }
             });
