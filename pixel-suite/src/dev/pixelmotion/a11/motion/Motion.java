@@ -474,7 +474,7 @@ public final class Motion implements IXposedHookLoadPackage {
         final Field transitionOwner = field(runner, "this$0");
         final Field transitionLauncher = field(transition, "mLauncher");
         final Field profile = field(transition, "mDeviceProfile");
-        final Field grid = field(deviceProfile, "mWorkspaceProfile");
+        final Field grid = field(deviceProfile, "workspaceProfile");
         final Field cellHeight = field(grid.getType(), "cellHeightPx");
         final Class<?> openingRunner = runner;
         // The constructor selects the profile before the runner is attached
