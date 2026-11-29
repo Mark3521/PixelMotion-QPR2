@@ -176,14 +176,11 @@ public final class Motion implements IXposedHookLoadPackage {
                 RectF from = (RectF) startRect.get(p.thisObject);
                 RectF to = (RectF) targetRect.get(p.thisObject);
                 Float drag = dragFractions.remove(p.thisObject);
-                boolean legacyGeometry = MotionCurve.iconGeometry(from.width(), from.height(), to.width(), to.height());
+                // Launcher 907's icon factory supplies the drag fraction for
+                // every supported home-icon landing; do not use legacy geometry
+                // heuristics as a fallback.
                 if (!MotionCurve.hasBounds(from.width(), from.height())
-                        || !MotionCurve.hasBounds(to.width(), to.height())
-                        || (drag == null && !legacyGeometry)) return;
-                // The icon factory certifies this is a real home icon target,
-                // even when the window is already small at the end of a long drag.
-                if (!legacyGeometry) log("v7.8 compact-window landing: "
-                        + from.width() + "x" + from.height() + " -> " + to.width() + "x" + to.height());
+                        || !MotionCurve.hasBounds(to.width(), to.height()) || drag == null) return;
                 int stock = tracking.getInt(p.thisObject);
                 if (stock == 1 || stock == 2) {
                     tracking.setInt(p.thisObject, 0);
