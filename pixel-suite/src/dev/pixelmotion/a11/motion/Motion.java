@@ -56,6 +56,8 @@ public final class Motion implements IXposedHookLoadPackage {
     private static final int OPEN_TOTAL_MS = Math.round(STOCK_OPEN_MS * OPEN_DURATION_SCALE);
     /** Fixed, gesture-independent strength shared by the back sink and the launch rise. */
     private static final float WORKSPACE_SHIFT_VELOCITY = 6f;
+    /** Slow only the return-home sink spring; leave the launch rise unchanged. */
+    private static final float WORKSPACE_SINK_SPEED_SCALE = .8f;
     private static boolean loggedAnchor, loggedRetarget, loggedSync, loggedClip,
             loggedOpeningCurve, installed, openDurationStretched, loggedBackSink, loggedShift,
             dockLaunch, loggedRecentsDock;
@@ -791,7 +793,7 @@ public final class Motion implements IXposedHookLoadPackage {
             startValue.setFloat(builder, start);
             endValue.setFloat(builder, end);
             springVelocity.setFloat(builder, 0f);
-            setStiffness.invoke(builder, 150f);
+            setStiffness.invoke(builder, rising ? 150f : 150f * WORKSPACE_SINK_SPEED_SCALE * WORKSPACE_SINK_SPEED_SCALE);
             setDamping.invoke(builder, rising ? .7f : .45f);
             setMinimum.invoke(builder, 1f);
             Animator animator = (Animator) build.invoke(builder, view, property);
@@ -831,7 +833,7 @@ public final class Motion implements IXposedHookLoadPackage {
                 startValue.setFloat(builder, start);
                 endValue.setFloat(builder, end);
                 springVelocity.setFloat(builder, 0f);
-                setStiffness.invoke(builder, 150f);
+                setStiffness.invoke(builder, rising ? 150f : 150f * WORKSPACE_SINK_SPEED_SCALE * WORKSPACE_SINK_SPEED_SCALE);
                 setDamping.invoke(builder, rising ? .7f : .45f);
                 setMinimum.invoke(builder, 1f);
                 Animator animator = (Animator) build.invoke(builder, child, property);
