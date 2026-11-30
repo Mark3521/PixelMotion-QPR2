@@ -60,6 +60,7 @@ public final class Motion implements IXposedHookLoadPackage {
     private static final float WORKSPACE_SINK_SPEED_SCALE = .8f;
     private static boolean loggedAnchor, loggedRetarget, loggedSync, loggedClip,
             loggedOpeningCurve, installed, openDurationStretched, loggedBackSink, loggedShift,
+            loggedOpenRunner, loggedOpenFrame, loggedOpenStartFallback;
             dockLaunch, loggedRecentsDock;
 
     @Override public void handleLoadPackage(final LoadPackageParam pkg) throws Throwable {
@@ -506,6 +507,36 @@ public final class Motion implements IXposedHookLoadPackage {
         } catch (Throwable error) {
             log("v8 app open duration hook unavailable: " + error);
         }
+        // The addUpdateListener hook is early enough to catch the stock 500 ms
+        // duration, but Launcher may adjust the ValueAnimator again before it
+        // starts. Verify the final duration at the last safe point: start().
+        try {
+            final Field updateListeners = field(ValueAnimator.class, "mUpdateListeners");
+            XposedBridge.hookMethod(method(ValueAnimator.class, "start"), new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam p) throws Throwable {
+                    if (!onUiThread() || !(p.thisObject instanceof ValueAnimator)) return;
+                    List<?> attached = (List<?>) updateListeners.get(p.thisObject);
+                    if (attached == null) return;
+                    for (Object listener : attached) {
+                        if (!openingRunner.isInstance(listener)) continue;
+                        OpeningTiming timing = OPENING_CURVES.get(listener);
+                        long expected = timing == null ? OPEN_TOTAL_MS : OpeningTiming.TOTAL_MS;
+                        ValueAnimator animator = (ValueAnimator) p.thisObject;
+                        long previous = animator.getDuration();
+                        if (previous != expected) animator.setDuration(expected);
+                        OPEN_ANIMATORS.put(animator, timing != null);
+                        if (!loggedOpenStartFallback) {
+                            loggedOpenStartFallback = true;
+                            log("app open start verified: duration " + previous + " -> "
+                                    + expected + " ms; timing=" + (timing == null ? "default" : timing));
+                        }
+                        return;
+                    }
+                }
+            });
+        } catch (Throwable error) {
+            log("v8 app open start verification unavailable: " + error);
+        }
         try {
             Class<?> result = load("com.android.launcher3.LauncherAnimationRunner$AnimationResult", loader);
             XposedBridge.hookMethod(method(result, "setAnimation", AnimatorSet.class, Context.class,
@@ -522,6 +553,10 @@ public final class Motion implements IXposedHookLoadPackage {
         final XC_MethodHook curveHook = new XC_MethodHook() {
             @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
                 if (!onUiThread()) return;
+                if (!loggedOpenFrame) {
+                    loggedOpenFrame = true;
+                    log("app open runner frame hook active");
+                }
                 Object target = p.thisObject;
                 OpeningTiming timing = OPENING_CURVES.get(target);
                 if (timing != null) {
@@ -563,6 +598,11 @@ public final class Motion implements IXposedHookLoadPackage {
                     applyOpeningCurve(p.thisObject, dx, dy, iconScale, cropCenterX,
                             cropCenterY, cropWidth, cropHeight, windowRadius, iconAlpha, interpolator, timing);
                     OPENING_CURVES.put(p.thisObject, timing);
+                    if (!loggedOpenRunner) {
+                        loggedOpenRunner = true;
+                        log("app open runner constructed; iconLaunch=" + (timing != null)
+                                + ", durationHook=" + openDurationStretched);
+                    }
                     IconLayers.setOpeningFade((View) p.args[14], timing != null && !(Boolean) p.args[13]);
                     // Sign-flipped version of the back-to-home sink: the grid
                     // starts below its resting place and rises as the app opens.
