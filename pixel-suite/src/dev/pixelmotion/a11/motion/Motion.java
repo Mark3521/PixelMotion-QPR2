@@ -600,7 +600,8 @@ public final class Motion implements IXposedHookLoadPackage {
                     OPENING_CURVES.put(p.thisObject, timing);
                     if (!loggedOpenRunner) {
                         loggedOpenRunner = true;
-                        log("app open runner constructed; iconLaunch=" + (timing != null)
+                        log("app open runner constructed; profileTiming="
+                                + (timing == null ? "default" : "A10")
                                 + ", durationHook=" + openDurationStretched);
                     }
                     IconLayers.setOpeningFade((View) p.args[14], timing != null && !(Boolean) p.args[13]);
