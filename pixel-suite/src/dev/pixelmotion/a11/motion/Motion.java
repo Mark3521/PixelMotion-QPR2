@@ -58,9 +58,11 @@ public final class Motion implements IXposedHookLoadPackage {
     private static final float WORKSPACE_SHIFT_VELOCITY = 6f;
     /** Slow only the return-home sink spring; leave the launch rise unchanged. */
     private static final float WORKSPACE_SINK_SPEED_SCALE = .8f;
+    /** Keeps one visible sink overshoot while suppressing subsequent oscillations. */
+    private static final float WORKSPACE_SINK_DAMPING = .6f;
     private static boolean loggedAnchor, loggedRetarget, loggedSync, loggedClip,
             loggedOpeningCurve, installed, openDurationStretched, loggedBackSink, loggedShift,
-            dockLaunch, loggedRecentsDock;
+            dockLaunch, loggedRecentsDock, loggedOpenStartFallback, loggedOpenFrame, loggedOpenRunner;
 
     @Override public void handleLoadPackage(final LoadPackageParam pkg) throws Throwable {
         if (!PKG.equals(pkg.packageName) || !PKG.equals(pkg.processName) || Build.VERSION.SDK_INT != 37) return;
@@ -472,6 +474,12 @@ public final class Motion implements IXposedHookLoadPackage {
         final Field windowRadius = field(runner, "mWindowRadius");
         final Field iconAlpha = field(runner, "mIconAlpha");
         final Field cropToInset = field(runner, "val$cropToInset");
+        // Launcher 907 stores the real launcher icon bounds separately from the floating-view bounds.
+        final Field launchCrop = field(runner, "val$crop");
+        final Field launcherIconBounds = field(runner, "val$launcherIconBounds");
+        final Field launchIconView = field(runner, "val$v");
+        final Field bottomInsetPos = field(runner, "val$bottomInsetPos");
+        final Field floatingView = field(runner, "val$floatingView");
         final Field interpolator = field(prop, "interpolator");
         final Method update = method(runner, "onUpdate", float.class, boolean.class);
         final Class<?> transition = load("com.android.launcher3.QuickstepTransitionManager", loader);
@@ -480,6 +488,7 @@ public final class Motion implements IXposedHookLoadPackage {
         final Field profile = field(transition, "mDeviceProfile");
         final Field grid = field(deviceProfile, "workspaceProfile");
         final Field cellHeight = field(grid.getType(), "cellHeightPx");
+        final OpeningIconSource iconSource = OpeningIconSource.load(loader);
         final Class<?> openingRunner = runner;
         // The constructor selects the profile before the runner is attached
         // to its animator. Keep the existing duration for the other launches.
@@ -506,6 +515,34 @@ public final class Motion implements IXposedHookLoadPackage {
         } catch (Throwable error) {
             log("v8 app open duration hook unavailable: " + error);
         }
+        // Verify the final duration at the last safe point: Launcher can adjust it after listener registration.
+        try {
+            final Field updateListeners = field(ValueAnimator.class, "mUpdateListeners");
+            XposedBridge.hookMethod(method(ValueAnimator.class, "start"), new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam p) throws Throwable {
+                    if (!onUiThread() || !(p.thisObject instanceof ValueAnimator)) return;
+                    List<?> attached = (List<?>) updateListeners.get(p.thisObject);
+                    if (attached == null) return;
+                    for (Object listener : attached) {
+                        if (!openingRunner.isInstance(listener)) continue;
+                        OpeningTiming timing = OPENING_CURVES.get(listener);
+                        long expected = timing == null ? OPEN_TOTAL_MS : OpeningTiming.TOTAL_MS;
+                        ValueAnimator animator = (ValueAnimator) p.thisObject;
+                        long previous = animator.getDuration();
+                        if (previous != expected) animator.setDuration(expected);
+                        OPEN_ANIMATORS.put(animator, timing != null);
+                        if (!loggedOpenStartFallback) {
+                            loggedOpenStartFallback = true;
+                            log("app open start verified: duration " + previous + " -> "
+                                    + expected + " ms; timing=" + (timing == null ? "default" : timing));
+                        }
+                        return;
+                    }
+                }
+            });
+        } catch (Throwable error) {
+            log("v8 app open start verification unavailable: " + error);
+        }
         try {
             Class<?> result = load("com.android.launcher3.LauncherAnimationRunner$AnimationResult", loader);
             XposedBridge.hookMethod(method(result, "setAnimation", AnimatorSet.class, Context.class,
@@ -522,6 +559,10 @@ public final class Motion implements IXposedHookLoadPackage {
         final XC_MethodHook curveHook = new XC_MethodHook() {
             @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
                 if (!onUiThread()) return;
+                if (!loggedOpenFrame) {
+                    loggedOpenFrame = true;
+                    log("app open runner frame hook active");
+                }
                 Object target = p.thisObject;
                 OpeningTiming timing = OPENING_CURVES.get(target);
                 if (timing != null) {
@@ -547,15 +588,18 @@ public final class Motion implements IXposedHookLoadPackage {
                     if (p.hasThrowable() || OPENING_CURVES.containsKey(p.thisObject)) return;
                     Object manager = transitionOwner.get(p.thisObject);
                     OpeningTiming timing = null;
-                    if (openDurationStretched && onUiThread() && OpeningContent.matchesIconLaunch(p.args[2])) {
-                        // Runner 907 passes the same target, icon and drag-layer
-                        // offset that were used to construct AnimOpenProperties.
-                        Rect target = (Rect) p.args[9];
-                        RectF source = (RectF) p.args[10];
-                        int[] offset = (int[]) p.args[12];
+                    // Launcher 907's opening morph uses val$crop and val$launcherIconBounds;
+                    // val$floatingIconBounds is not the source rectangle for this animation.
+                    Rect target = (Rect) launchCrop.get(p.thisObject);
+                    RectF source = (RectF) launcherIconBounds.get(p.thisObject);
+                    View iconView = (View) launchIconView.get(p.thisObject);
+                    if (openDurationStretched && onUiThread() && iconSource != null
+                            && target != null && source != null && iconView != null
+                            && iconSource.matches(iconView, target, source)) {
+                        int[] offset = (int[]) bottomInsetPos.get(p.thisObject);
                         Object currentProfile = profile.get(manager);
                         Object workspaceGrid = currentProfile == null ? null : grid.get(currentProfile);
-                        if (workspaceGrid != null) {
+                        if (workspaceGrid != null && offset != null && offset.length > 1) {
                             timing = OpeningTiming.select(source.top, source.centerY(),
                                     target.centerY() - offset[1], cellHeight.getInt(workspaceGrid));
                         }
@@ -563,7 +607,15 @@ public final class Motion implements IXposedHookLoadPackage {
                     applyOpeningCurve(p.thisObject, dx, dy, iconScale, cropCenterX,
                             cropCenterY, cropWidth, cropHeight, windowRadius, iconAlpha, interpolator, timing);
                     OPENING_CURVES.put(p.thisObject, timing);
-                    IconLayers.setOpeningFade((View) p.args[14], timing != null && !(Boolean) p.args[13]);
+                    IconLayers.setOpeningFade((View) floatingView.get(p.thisObject),
+                            timing != null && !cropToInset.getBoolean(p.thisObject));
+                    if (!loggedOpenRunner) {
+                        loggedOpenRunner = true;
+                        log("app opening runner created: icon="
+                                + (iconView == null ? "null" : iconView.getClass().getName())
+                                + ", crop=" + target + ", launcherIconBounds=" + source
+                                + ", profileTiming=" + timing + ", durationHook=" + openDurationStretched);
+                    }
                     // Sign-flipped version of the back-to-home sink: the grid
                     // starts below its resting place and rises as the app opens.
                     Object owner = manager == null ? null : transitionLauncher.get(manager);
@@ -794,7 +846,7 @@ public final class Motion implements IXposedHookLoadPackage {
             endValue.setFloat(builder, end);
             springVelocity.setFloat(builder, 0f);
             setStiffness.invoke(builder, rising ? 150f : 150f * WORKSPACE_SINK_SPEED_SCALE * WORKSPACE_SINK_SPEED_SCALE);
-            setDamping.invoke(builder, rising ? .7f : .45f);
+            setDamping.invoke(builder, rising ? .7f : WORKSPACE_SINK_DAMPING);
             setMinimum.invoke(builder, 1f);
             Animator animator = (Animator) build.invoke(builder, view, property);
             animator.setStartDelay(delays.get(i));
@@ -834,7 +886,7 @@ public final class Motion implements IXposedHookLoadPackage {
                 endValue.setFloat(builder, end);
                 springVelocity.setFloat(builder, 0f);
                 setStiffness.invoke(builder, rising ? 150f : 150f * WORKSPACE_SINK_SPEED_SCALE * WORKSPACE_SINK_SPEED_SCALE);
-                setDamping.invoke(builder, rising ? .7f : .45f);
+                setDamping.invoke(builder, rising ? .7f : WORKSPACE_SINK_DAMPING);
                 setMinimum.invoke(builder, 1f);
                 Animator animator = (Animator) build.invoke(builder, child, property);
                 animator.addListener(new AnimatorListenerAdapter() {
@@ -1043,7 +1095,7 @@ public final class Motion implements IXposedHookLoadPackage {
             endValue.setFloat(builder, base);
             springVelocity.setFloat(builder, -direction * velocity * entry.distanceScale * entry.speedScale);
             setStiffness.invoke(builder, 150f * entry.speedScale * entry.speedScale);
-            setDamping.invoke(builder, .7f);
+            setDamping.invoke(builder, rising ? .7f : WORKSPACE_SINK_DAMPING);
             setMinimum.invoke(builder, 1f);
             Animator animator = (Animator) build.invoke(builder, view, translateProperty);
             animator.setStartDelay(entry.delayMs);
