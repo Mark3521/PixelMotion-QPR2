@@ -60,7 +60,7 @@ public final class Motion implements IXposedHookLoadPackage {
     private static final float WORKSPACE_SINK_SPEED_SCALE = .8f;
     private static boolean loggedAnchor, loggedRetarget, loggedSync, loggedClip,
             loggedOpeningCurve, installed, openDurationStretched, loggedBackSink, loggedShift,
-            loggedOpenRunner, loggedOpenFrame, loggedOpenStartFallback;
+            loggedOpenRunner, loggedOpenFrame, loggedOpenStartFallback,
             dockLaunch, loggedRecentsDock;
 
     @Override public void handleLoadPackage(final LoadPackageParam pkg) throws Throwable {
