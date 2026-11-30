@@ -1008,7 +1008,8 @@ public final class Motion implements IXposedHookLoadPackage {
         // The sink starts above the resting place and settles down; the launch
         // rise is the sign-flipped twin: start below and spring up into place.
         float direction = rising ? 1f : -1f;
-        float startOffset = direction * 60f * context.getResources().getDisplayMetrics().density * factor;
+        float amplitude = rising ? 60f : 72f; // Increase return-home workspace displacement by 20% only.
+        float startOffset = direction * amplitude * context.getResources().getDisplayMetrics().density * factor;
         List<StaggeredView> views = new ArrayList<>();
         IdentityHashMap<View, Boolean> viewSet = new IdentityHashMap<>();
         for (int i = items.getChildCount() - 1; i >= 0; i--) {
