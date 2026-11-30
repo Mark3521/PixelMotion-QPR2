@@ -58,6 +58,8 @@ public final class Motion implements IXposedHookLoadPackage {
     private static final float WORKSPACE_SHIFT_VELOCITY = 6f;
     /** Slow only the return-home sink spring; leave the launch rise unchanged. */
     private static final float WORKSPACE_SINK_SPEED_SCALE = .8f;
+    /** Keeps one visible sink overshoot while suppressing subsequent oscillations. */
+    private static final float WORKSPACE_SINK_DAMPING = .6f;
     private static boolean loggedAnchor, loggedRetarget, loggedSync, loggedClip,
             loggedOpeningCurve, installed, openDurationStretched, loggedBackSink, loggedShift,
             dockLaunch, loggedRecentsDock, loggedOpenStartFallback, loggedOpenFrame, loggedOpenRunner;
@@ -844,7 +846,7 @@ public final class Motion implements IXposedHookLoadPackage {
             endValue.setFloat(builder, end);
             springVelocity.setFloat(builder, 0f);
             setStiffness.invoke(builder, rising ? 150f : 150f * WORKSPACE_SINK_SPEED_SCALE * WORKSPACE_SINK_SPEED_SCALE);
-            setDamping.invoke(builder, rising ? .7f : .45f);
+            setDamping.invoke(builder, rising ? .7f : WORKSPACE_SINK_DAMPING);
             setMinimum.invoke(builder, 1f);
             Animator animator = (Animator) build.invoke(builder, view, property);
             animator.setStartDelay(delays.get(i));
@@ -884,7 +886,7 @@ public final class Motion implements IXposedHookLoadPackage {
                 endValue.setFloat(builder, end);
                 springVelocity.setFloat(builder, 0f);
                 setStiffness.invoke(builder, rising ? 150f : 150f * WORKSPACE_SINK_SPEED_SCALE * WORKSPACE_SINK_SPEED_SCALE);
-                setDamping.invoke(builder, rising ? .7f : .45f);
+                setDamping.invoke(builder, rising ? .7f : WORKSPACE_SINK_DAMPING);
                 setMinimum.invoke(builder, 1f);
                 Animator animator = (Animator) build.invoke(builder, child, property);
                 animator.addListener(new AnimatorListenerAdapter() {
@@ -1093,7 +1095,7 @@ public final class Motion implements IXposedHookLoadPackage {
             endValue.setFloat(builder, base);
             springVelocity.setFloat(builder, -direction * velocity * entry.distanceScale * entry.speedScale);
             setStiffness.invoke(builder, 150f * entry.speedScale * entry.speedScale);
-            setDamping.invoke(builder, .7f);
+            setDamping.invoke(builder, rising ? .7f : WORKSPACE_SINK_DAMPING);
             setMinimum.invoke(builder, 1f);
             Animator animator = (Animator) build.invoke(builder, view, translateProperty);
             animator.setStartDelay(entry.delayMs);
