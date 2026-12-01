@@ -32,6 +32,7 @@ public final class PixelSuiteModule implements IXposedHookLoadPackage {
         if ("com.android.systemui".equals(pkg.packageName)
                 && "com.android.systemui".equals(pkg.processName)) {
             ShellSplash.install(pkg.classLoader);
+            ImeKeyboardRecoil.install(pkg.classLoader);
             if (FeatureConfig.enabled(FeatureConfig.RECENTS_DOCK, true)
                     && FeatureConfig.enabled(FeatureConfig.RECENTS_FLOAT, true)) {
                 new RecentsMotion().handleLoadPackage(pkg);
