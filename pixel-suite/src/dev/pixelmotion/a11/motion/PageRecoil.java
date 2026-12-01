@@ -15,8 +15,8 @@ import java.lang.reflect.Method;
 /** Extends Workspace's own page snap, preserving its destination and touch interruption. */
 final class PageRecoil {
     private static final String EXTRA = "pixelmotion.page";
-    /** Reduce the previous page-turn overshoot by a further 15%: .9 * .85. */
-    private static final float RECOIL_SCALE = .765f;
+    /** Use half of the calculated page-turn overshoot. */
+    private static final float RECOIL_SCALE = .5f;
 
     static void install(ClassLoader loader) throws Throwable {
         Class<?> paged = Motion.load("com.android.launcher3.PagedView", loader);
